@@ -1,0 +1,15 @@
+# Secretos y archivos locales
+sesion/
+.env
+*.p12
+*.jks
+*.keystore
+main.py
+
+# Android / Gradle
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store

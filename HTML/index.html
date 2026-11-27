@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ColorBits — Archivo a imagen de colores</title>
+<style>
+  :root { --bg:#0f1115; --panel:#181b22; --line:#2a2f3a; --txt:#e8eaf0; --mut:#9aa3b2; --acc:#4f8cff; --ok:#3ecf8e; --err:#ff5c6c; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family: system-ui, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--txt); }
+  header { padding:18px 24px; border-bottom:1px solid var(--line); display:flex; align-items:baseline; gap:14px; }
+  header h1 { margin:0; font-size:20px; }
+  header span { color:var(--mut); font-size:13px; }
+  main { display:grid; grid-template-columns: 380px 1fr; gap:20px; padding:20px 24px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  #drop { border:2px dashed var(--acc); border-radius:12px; height:170px; display:flex; flex-direction:column; align-items:center; justify-content:center; cursor:pointer; text-align:center; transition:background .15s; }
+  #drop.over { background:#1f2a40; }
+  #drop b { font-size:34px; letter-spacing:4px; }
+  #drop small { color:var(--mut); margin-top:6px; padding:0 10px; word-break:break-all; }
+  label { display:block; font-size:12px; color:var(--mut); margin:12px 0 4px; }
+  input, select { width:100%; padding:8px 10px; border-radius:7px; border:1px solid var(--line); background:#0f1218; color:var(--txt); font-size:14px; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  button { padding:10px 14px; border-radius:8px; border:0; background:var(--acc); color:white; font-weight:600; cursor:pointer; font-size:14px; }
+  button.sec { background:#2a3140; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .btns { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
+  #info { font-size:13px; line-height:1.6; color:var(--mut); white-space:pre-wrap; margin-top:12px; }
+  #info b { color:var(--txt); }
+  #msg { margin-top:10px; font-size:13px; min-height:18px; }
+  #msg.err { color:var(--err); } #msg.ok { color:var(--ok); }
+  #viewer { display:flex; flex-direction:column; gap:10px; }
+  #prevWrap { background:white; border-radius:8px; overflow:auto; max-height:72vh; display:flex; align-items:center; justify-content:center; min-height:300px; }
+  #prev { image-rendering: pixelated; max-width:100%; }
+  .nav { display:flex; align-items:center; gap:10px; }
+  .hint { font-size:12px; color:var(--mut); line-height:1.5; }
+  #show { position:fixed; inset:0; background:white; display:none; align-items:center; justify-content:center; cursor:none; z-index:10; }
+  #show canvas { image-rendering: pixelated; }
+  #showLbl { position:fixed; right:6px; bottom:4px; font:11px monospace; color:#999; z-index:11; display:none; }
+  progress { width:100%; height:8px; margin-top:8px; }
+</style>
+</head>
+<body>
+<header><h1>ColorBits</h1><span>Archivo → imagen de colores cifrada · lectura con la app Android</span></header>
+<main>
+  <section class="panel">
+    <div id="drop"><b>FILE</b><small id="fname">Arrastra aquí o haz clic · Excel, CSV, PDF, PNG, PowerPoint, Word… (cualquier archivo)</small></div>
+    <input type="file" id="fileIn" hidden>
+
+    <label>Contraseña (cifrado AES-256-GCM)</label>
+    <input type="password" id="pw" autocomplete="new-password" placeholder="Necesaria para descifrar en el celular">
+    <label>Repetir contraseña</label>
+    <input type="password" id="pw2" autocomplete="new-password">
+
+    <label>Modo</label>
+    <select id="mode">
+      <option value="screen">Pantalla → cámara del celular (presentación)</option>
+      <option value="image">Imagen PNG (abrir el PNG en la app)</option>
+    </select>
+
+    <div class="row">
+      <div><label>Colores (bits por celda)</label>
+        <select id="bpc">
+          <option value="1">2 colores (1 bit)</option>
+          <option value="2">4 colores (2 bits)</option>
+          <option value="3" selected>8 colores (3 bits)</option>
+          <option value="4">16 colores (4 bits)</option>
+          <option value="6">64 colores (6 bits)</option>
+          <option value="8">256 colores (8 bits)</option>
+        </select></div>
+      <div><label>Corrección de errores %</label>
+        <select id="ecc">
+          <option>10</option><option>20</option><option selected>30</option><option>40</option><option>50</option>
+        </select></div>
+    </div>
+    <div class="row">
+      <div><label>Tamaño de celda (px)</label><input type="number" id="cell" min="1" max="40" value="8"></div>
+      <div id="speedBox"><label>Tiempo por parte (ms)</label><input type="number" id="speed" min="150" max="10000" value="900"></div>
+    </div>
+    <div class="row" id="gridBox">
+      <div><label>Columnas (impar, ≥51)</label><input type="number" id="cols" value="501"></div>
+      <div><label>Filas (impar, ≥51)</label><input type="number" id="rows" value="501"></div>
+    </div>
+    <p class="hint" id="modeHint"></p>
+
+    <div class="btns">
+      <button id="gen" disabled>Generar</button>
+      <button id="present" class="sec" disabled>▶ Presentación</button>
+      <button id="dlOne" class="sec" disabled>PNG actual</button>
+      <button id="dlZip" class="sec" disabled>Todas (ZIP)</button>
+    </div>
+    <progress id="prog" value="0" max="1" hidden></progress>
+    <div id="msg"></div>
+    <div id="info"></div>
+  </section>
+
+  <section class="panel" id="viewer">
+    <div class="nav">
+      <button class="sec" id="prevBtn" disabled>◀</button>
+      <span id="frameLbl" class="hint">Sin generar</span>
+      <button class="sec" id="nextBtn" disabled>▶</button>
+    </div>
+    <div id="prevWrap"><canvas id="prev" width="10" height="10"></canvas></div>
+    <p class="hint">
+      <b>Cómo funciona:</b> el archivo se comprime (si conviene), se cifra con AES-256-GCM (clave PBKDF2-SHA256, 200 000 iteraciones),
+      y se divide en partes. Cada parte es una imagen con 4 marcas de esquina para ubicar la posición, líneas de sincronía, una cabecera en blanco/negro
+      (con CRC32), franjas de calibración de color y los datos protegidos con Reed-Solomon. Cada parte lleva CRC32 propio y el archivo final
+      se verifica con la etiqueta GCM y SHA-256: si algo no cuadra al 100 %, la app no lo guarda.<br>
+      <b>Presentación:</b> pantalla completa, las partes se repiten en bucle hasta que la app las tenga todas. Teclas: espacio = pausa, ←/→ = manual, Esc = salir.
+    </p>
+  </section>
+</main>
+
+<div id="show"><canvas id="showCanvas"></canvas></div>
+<div id="showLbl"></div>
+
+<script>
+'use strict';
+/* ===================== Núcleo del formato ColorBits v1 ===================== */
+const CB = (() => {
+  const HEADER_BYTES = 30, HEADER_BITS = 240, QUIET = 4, PBKDF2_ITER = 200000;
+
+  const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); t[n] = c >>> 0; } return t; })();
+  function crc32(u8, start = 0, end = u8.length) { let c = 0xFFFFFFFF; for (let i = start; i < end; i++) c = CRC_TABLE[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+
+  // ---- GF(256), polinomio 0x11d; Reed-Solomon sistemático, raíces α^0..α^(n-1)
+  const EXP = new Uint8Array(512), LOG = new Uint8Array(256);
+  (() => { let x = 1; for (let i = 0; i < 255; i++) { EXP[i] = x; LOG[x] = i; x <<= 1; if (x & 0x100) x ^= 0x11d; } for (let i = 255; i < 512; i++) EXP[i] = EXP[i - 255]; })();
+  const mul = (a, b) => (a === 0 || b === 0) ? 0 : EXP[LOG[a] + LOG[b]];
+  const genCache = new Map();
+  function generator(nsym) {
+    if (genCache.has(nsym)) return genCache.get(nsym);
+    let g = [1];
+    for (let i = 0; i < nsym; i++) {
+      const q = [1, EXP[i % 255]], r = new Array(g.length + 1).fill(0);
+      for (let j = 0; j < q.length; j++) for (let k = 0; k < g.length; k++) r[k + j] ^= mul(g[k], q[j]);
+      g = r;
+    }
+    const out = Uint8Array.from(g); genCache.set(nsym, out); return out;
+  }
+  function rsParity(msg, nsym) {
+    const gen = generator(nsym), buf = new Uint8Array(msg.length + nsym);
+    buf.set(msg);
+    for (let i = 0; i < msg.length; i++) {
+      const coef = buf[i];
+      if (coef !== 0) { const lc = LOG[coef]; for (let j = 1; j < gen.length; j++) if (gen[j] !== 0) buf[i + j] ^= EXP[lc + LOG[gen[j]]]; }
+    }
+    return buf.slice(msg.length);
+  }
+
+  // ---- Paletas (índice → RGB)
+  function palette(bpc) {
+    const P = 1 << bpc, out = [];
+    for (let v = 0; v < P; v++) {
+      let c;
+      switch (bpc) {
+        case 1: c = v ? [0, 0, 0] : [255, 255, 255]; break;
+        case 2: c = [[0, 0, 0], [0, 255, 255], [255, 0, 255], [255, 255, 0]][v]; break;
+        case 3: c = [((v >> 2) & 1) * 255, ((v >> 1) & 1) * 255, (v & 1) * 255]; break;
+        case 4: c = [((v >> 3) & 1) * 255, ((v >> 1) & 3) * 85, (v & 1) * 255]; break;
+        case 6: c = [((v >> 4) & 3) * 85, ((v >> 2) & 3) * 85, (v & 3) * 85]; break;
+        case 8: c = [Math.floor((((v >> 5) & 7) * 255 + 3) / 7), Math.floor((((v >> 2) & 7) * 255 + 3) / 7), (v & 3) * 85]; break;
+        default: throw new Error('bpc no soportado');
+      }
+      out.push(c);
+    }
+    return out;
+  }
+
+  // ---- Distribución de celdas (idéntica en la app)
+  function topHeaderCells(C, R) { const o = []; for (const y of [0, 1, 2, 4, 5, 6, 7]) for (let x = 8; x <= C - 9; x++) o.push([x, y]); return o; }
+  function botHeaderCells(C, R) { const o = []; for (const y of [R - 8, R - 7, R - 6, R - 5, R - 3, R - 2, R - 1]) for (let x = 8; x <= C - 9; x++) o.push([x, y]); return o; }
+  function leftCalibCells(C, R) { const o = []; for (let y = 8; y <= R - 9; y++) for (const x of [0, 1, 2, 4, 5, 6, 7]) o.push([x, y]); return o; }
+  function rightCalibCells(C, R) { const o = []; for (let y = 8; y <= R - 9; y++) for (const x of [C - 8, C - 7, C - 6, C - 5, C - 3, C - 2, C - 1]) o.push([x, y]); return o; }
+
+  function blockLayout(D, ecc) {
+    const nb = Math.ceil(D / 255), base = Math.floor(D / nb), extra = D - base * nb, blocks = [];
+    for (let i = 0; i < nb; i++) {
+      const n = base + (i >= nb - extra ? 1 : 0);
+      let e = Math.floor((n * ecc + 50) / 100); if (e < 2) e = 2; if (e % 2) e++;
+      blocks.push({ n, e, k: n - e });
+    }
+    return blocks;
+  }
+  function geometry(C, R, bpc, ecc) {
+    const N = (C - 16) * (R - 16), D = Math.floor(N * bpc / 8), blocks = blockLayout(D, ecc);
+    const K = blocks.reduce((s, b) => s + b.k, 0);
+    return { N, D, blocks, K, capacity: K - 4 };
+  }
+  function validDims(C, R) { return C >= 51 && R >= 51 && (C % 2 === 1) && (R % 2 === 1) && C <= 65535 && R <= 65535; }
+
+  // ---- Contenedor cifrado
+  async function gzip(u8) {
+    if (typeof CompressionStream === 'undefined') return null;
+    const s = new Blob([u8]).stream().pipeThrough(new CompressionStream('gzip'));
+    return new Uint8Array(await new Response(s).arrayBuffer());
+  }
+  async function buildContainer(fileBytes, fileName, password, iterations = PBKDF2_ITER) {
+    const sha = new Uint8Array(await crypto.subtle.digest('SHA-256', fileBytes));
+    let body = fileBytes, flags = 0;
+    const gz = await gzip(fileBytes);
+    if (gz && gz.length < fileBytes.length * 0.98) { body = gz; flags |= 1; }
+    let nameBytes = new TextEncoder().encode(fileName);
+    if (nameBytes.length > 1000) nameBytes = nameBytes.slice(0, 1000);
+    const plain = new Uint8Array(4 + 1 + 2 + nameBytes.length + 8 + 32 + body.length);
+    const dv = new DataView(plain.buffer); let p = 0;
+    plain.set([0x43, 0x42, 0x46, 0x31], 0); p = 4;              // "CBF1"
+    plain[p++] = flags;
+    dv.setUint16(p, nameBytes.length); p += 2;
+    plain.set(nameBytes, p); p += nameBytes.length;
+    dv.setUint32(p, Math.floor(fileBytes.length / 4294967296)); dv.setUint32(p + 4, fileBytes.length >>> 0); p += 8;
+    plain.set(sha, p); p += 32;
+    plain.set(body, p);
+
+    const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+    const baseKey = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+    const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations, hash: 'SHA-256' }, baseKey, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, tagLength: 128 }, key, plain));
+    const out = new Uint8Array(4 + 4 + 16 + 12 + ct.length);
+    const odv = new DataView(out.buffer);
+    out.set([0x43, 0x42, 0x58, 0x31], 0);                        // "CBX1"
+    odv.setUint32(4, iterations);
+    out.set(salt, 8); out.set(iv, 24); out.set(ct, 36);
+    return { container: out, compressed: !!(flags & 1), bodyLen: body.length };
+  }
+
+  function makePlan(container, C, R, bpc, ecc) {
+    if (!validDims(C, R)) throw new Error('Columnas y filas deben ser impares y ≥ 51');
+    const geo = geometry(C, R, bpc, ecc);
+    if (geo.capacity < 1) throw new Error('Cuadrícula demasiado pequeña');
+    const frameCount = Math.ceil(container.length / geo.capacity);
+    if (frameCount > 65535) throw new Error('Demasiadas partes (' + frameCount + '). Aumenta la cuadrícula o los colores.');
+    const fileId = crypto.getRandomValues(new Uint32Array(1))[0];
+    return { container, C, R, bpc, ecc, geo, frameCount, fileId };
+  }
+
+  function header(plan, idx) {
+    const h = new Uint8Array(HEADER_BYTES), dv = new DataView(h.buffer);
+    h[0] = 0x43; h[1] = 0x42; h[2] = 1; h[3] = plan.bpc; h[4] = plan.ecc; h[5] = 0;
+    dv.setUint16(6, plan.C); dv.setUint16(8, plan.R);
+    dv.setUint32(10, plan.fileId); dv.setUint16(14, idx); dv.setUint16(16, plan.frameCount);
+    dv.setUint32(18, plan.container.length); dv.setUint32(22, plan.geo.capacity);
+    dv.setUint32(26, crc32(h, 0, 26));
+    return h;
+  }
+
+  function frameStream(plan, idx) {
+    const { geo } = plan, cap = geo.capacity;
+    const start = idx * cap, chunk = plan.container.subarray(start, Math.min(start + cap, plan.container.length));
+    const payload = new Uint8Array(geo.K);
+    new DataView(payload.buffer).setUint32(0, crc32(chunk));
+    payload.set(chunk, 4);
+    const cws = []; let off = 0;
+    for (const b of geo.blocks) {
+      const d = payload.subarray(off, off + b.k); off += b.k;
+      const cw = new Uint8Array(b.n); cw.set(d); cw.set(rsParity(d, b.e), b.k); cws.push(cw);
+    }
+    const out = new Uint8Array(geo.D); let p = 0;
+    const maxN = geo.blocks.reduce((m, b) => Math.max(m, b.n), 0);
+    for (let j = 0; j < maxN; j++) for (let i = 0; i < cws.length; i++) if (j < cws[i].length) out[p++] = cws[i][j];
+    return out;
+  }
+
+  // Devuelve RGB por celda (C*R*3)
+  function frameCells(plan, idx) {
+    const { C, R, bpc } = plan, rgb = new Uint8Array(C * R * 3).fill(255);
+    const set = (x, y, c) => { const i = (y * C + x) * 3; rgb[i] = c[0]; rgb[i + 1] = c[1]; rgb[i + 2] = c[2]; };
+    const K = [0, 0, 0], W = [255, 255, 255];
+    for (const [ox, oy] of [[0, 0], [C - 7, 0], [0, R - 7], [C - 7, R - 7]])
+      for (let j = 0; j < 7; j++) for (let i = 0; i < 7; i++) { const d = Math.max(Math.abs(i - 3), Math.abs(j - 3)); set(ox + i, oy + j, d === 2 ? W : K); }
+    for (let x = 8; x <= C - 9; x++) { const c = ((x - 8) % 2 === 0) ? K : W; set(x, 3, c); set(x, R - 4, c); }
+    for (let y = 8; y <= R - 9; y++) { const c = ((y - 8) % 2 === 0) ? K : W; set(3, y, c); set(C - 4, y, c); }
+    const hdr = header(plan, idx), hb = b => (hdr[b >> 3] >> (7 - (b & 7))) & 1;
+    topHeaderCells(C, R).forEach(([x, y], k) => set(x, y, hb(k % HEADER_BITS) ? K : W));
+    botHeaderCells(C, R).forEach(([x, y], k) => set(x, y, hb(k % HEADER_BITS) ? K : W));
+    const pal = palette(bpc), P = pal.length;
+    leftCalibCells(C, R).forEach(([x, y], k) => set(x, y, pal[k % P]));
+    rightCalibCells(C, R).forEach(([x, y], k) => set(x, y, pal[k % P]));
+    const st = frameStream(plan, idx), totalBits = st.length * 8;
+    let i = 0;
+    for (let y = 8; y <= R - 9; y++) for (let x = 8; x <= C - 9; x++) {
+      let v = 0;
+      for (let j = 0; j < bpc; j++) { const b = i * bpc + j; v = (v << 1) | (b < totalBits ? (st[b >> 3] >> (7 - (b & 7))) & 1 : 0); }
+      set(x, y, pal[v]); i++;
+    }
+    return rgb;
+  }
+
+  function renderToCanvas(plan, idx, canvas, cellPx) {
+    const { C, R } = plan, rgb = frameCells(plan, idx);
+    const W = (C + 2 * QUIET) * cellPx, H = (R + 2 * QUIET) * cellPx;
+    canvas.width = W; canvas.height = H;
+    const ctx = canvas.getContext('2d'), img = ctx.createImageData(W, H), d = img.data;
+    d.fill(255);
+    for (let y = 0; y < R; y++) for (let x = 0; x < C; x++) {
+      const s = (y * C + x) * 3, r = rgb[s], g = rgb[s + 1], b = rgb[s + 2];
+      const px0 = (x + QUIET) * cellPx, py0 = (y + QUIET) * cellPx;
+      for (let yy = 0; yy < cellPx; yy++) { let o = ((py0 + yy) * W + px0) * 4; for (let xx = 0; xx < cellPx; xx++, o += 4) { d[o] = r; d[o + 1] = g; d[o + 2] = b; } }
+    }
+    ctx.putImageData(img, 0, 0);
+    return canvas;
+  }
+
+  // ---- ZIP (sin compresión)
+  function zipStore(files) { // [{name, data:Uint8Array}]
+    const enc = new TextEncoder(), parts = [], central = []; let offset = 0;
+    for (const f of files) {
+      const nm = enc.encode(f.name), crc = crc32(f.data);
+      const lh = new Uint8Array(30 + nm.length), l = new DataView(lh.buffer);
+      l.setUint32(0, 0x04034b50, true); l.setUint16(4, 20, true); l.setUint16(6, 0x0800, true); l.setUint16(8, 0, true);
+      l.setUint16(10, 0, true); l.setUint16(12, 0x21, true); l.setUint32(14, crc, true);
+      l.setUint32(18, f.data.length, true); l.setUint32(22, f.data.length, true); l.setUint16(26, nm.length, true); l.setUint16(28, 0, true);
+      lh.set(nm, 30); parts.push(lh, f.data);
+      const ch = new Uint8Array(46 + nm.length), c = new DataView(ch.buffer);
+      c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true);
+      c.setUint16(12, 0, true); c.setUint16(14, 0x21, true); c.setUint32(16, crc, true); c.setUint32(20, f.data.length, true); c.setUint32(24, f.data.length, true);
+      c.setUint16(28, nm.length, true); c.setUint32(42, offset, true); ch.set(nm, 46); central.push(ch);
+      offset += lh.length + f.data.length;
+    }
+    const cdSize = central.reduce((s, x) => s + x.length, 0);
+    const end = new Uint8Array(22), e = new DataView(end.buffer);
+    e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
+    e.setUint32(12, cdSize, true); e.setUint32(16, offset, true);
+    return new Blob([...parts, ...central, end], { type: 'application/zip' });
+  }
+
+  return { QUIET, crc32, palette, geometry, validDims, buildContainer, makePlan, frameCells, renderToCanvas, zipStore };
+})();
+
+/* ===================== Interfaz ===================== */
+const $ = id => document.getElementById(id);
+let curFile = null, plan = null, curIdx = 0, cellPxUsed = 8;
+const msg = (t, cls = '') => { $('msg').textContent = t; $('msg').className = cls; };
+const fmt = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(2) + ' MB';
+
+function screenGrid(cell) {
+  const dpr = window.devicePixelRatio || 1;
+  const W = Math.round(screen.width * dpr), H = Math.round(screen.height * dpr);
+  let C = Math.floor(W / cell) - 2 * CB.QUIET, R = Math.floor(H / cell) - 2 * CB.QUIET;
+  if (C % 2 === 0) C--; if (R % 2 === 0) R--;
+  return { C, R, W, H, dpr };
+}
+function updateModeUI() {
+  const screenMode = $('mode').value === 'screen';
+  $('gridBox').style.display = screenMode ? 'none' : '';
+  $('speedBox').style.visibility = screenMode ? 'visible' : 'hidden';
+  if (screenMode) {
+    const g = screenGrid(+$('cell').value || 8);
+    $('modeHint').innerHTML = `La cuadrícula se ajusta a tu pantalla (${g.W}×${g.H} px reales) → <b>${g.C}×${g.R}</b> celdas. ` +
+      `Recomendado: 8 colores, celda 7–10 px, corrección 30 %. Usa la presentación a pantalla completa.`;
+  } else {
+    $('modeHint').innerHTML = `Genera PNG para enviar como archivo (sin compresión de WhatsApp: envíalo como documento). ` +
+      `Con PNG sin pérdidas puedes usar 64/256 colores y celda 2–3 px. Para fotografiar una impresión usa 8 colores y celda ≥ 6.`;
+  }
+}
+['mode', 'cell'].forEach(id => $(id).addEventListener('input', updateModeUI));
+$('mode').addEventListener('change', () => {
+  if ($('mode').value === 'image') { $('cell').value = 3; $('bpc').value = '6'; $('ecc').value = '20'; }
+  else { $('cell').value = 8; $('bpc').value = '3'; $('ecc').value = '30'; }
+  updateModeUI();
+});
+updateModeUI();
+
+function setFile(f) { curFile = f; $('fname').textContent = f ? `${f.name} · ${fmt(f.size)}` : ''; $('gen').disabled = !f; }
+$('drop').onclick = () => $('fileIn').click();
+$('fileIn').onchange = e => setFile(e.target.files[0] || null);
+$('drop').addEventListener('dragover', e => { e.preventDefault(); $('drop').classList.add('over'); });
+$('drop').addEventListener('dragleave', () => $('drop').classList.remove('over'));
+$('drop').addEventListener('drop', e => { e.preventDefault(); $('drop').classList.remove('over'); if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]); });
+
+$('gen').onclick = async () => {
+  try {
+    if (!curFile) return;
+    const pw = $('pw').value;
+    if (pw.length < 4) return msg('La contraseña debe tener al menos 4 caracteres.', 'err');
+    if (pw !== $('pw2').value) return msg('Las contraseñas no coinciden.', 'err');
+    const bpc = +$('bpc').value, ecc = +$('ecc').value, cell = Math.max(1, Math.min(40, +$('cell').value | 0));
+    let C, R;
+    if ($('mode').value === 'screen') ({ C, R } = screenGrid(cell)); else { C = +$('cols').value | 0; R = +$('rows').value | 0; }
+    if (!CB.validDims(C, R)) return msg('Columnas/filas deben ser impares y ≥ 51 (reduce el tamaño de celda).', 'err');
+    msg('Cifrando…');
+    $('gen').disabled = true;
+    const bytes = new Uint8Array(await curFile.arrayBuffer());
+    const { container, compressed, bodyLen } = await CB.buildContainer(bytes, curFile.name, pw);
+    plan = CB.makePlan(container, C, R, bpc, ecc);
+    cellPxUsed = cell; curIdx = 0;
+    const per = plan.geo.capacity, secs = plan.frameCount * (+$('speed').value || 900) / 1000;
+    $('info').innerHTML =
+      `<b>Archivo:</b> ${curFile.name} (${fmt(bytes.length)})\n` +
+      `<b>Comprimido:</b> ${compressed ? 'sí → ' + fmt(bodyLen) : 'no (no reduce)'}\n` +
+      `<b>Cifrado:</b> ${fmt(container.length)}\n` +
+      `<b>Cuadrícula:</b> ${C}×${R} celdas · ${1 << bpc} colores · RS ${ecc}%\n` +
+      `<b>Datos útiles por parte:</b> ${fmt(per)}\n` +
+      `<b>Partes:</b> ${plan.frameCount}` + ($('mode').value === 'screen' ? `  (~${Math.ceil(secs)} s por vuelta)` : '');
+    msg('Listo.', 'ok');
+    ['present', 'dlOne', 'dlZip', 'prevBtn', 'nextBtn'].forEach(id => $(id).disabled = false);
+    showPreview();
+  } catch (e) { console.error(e); msg('Error: ' + e.message, 'err'); }
+  finally { $('gen').disabled = !curFile; }
+};
+
+function showPreview() {
+  if (!plan) return;
+  CB.renderToCanvas(plan, curIdx, $('prev'), $('mode').value === 'screen' ? Math.max(1, Math.min(cellPxUsed, 4)) : cellPxUsed);
+  $('frameLbl').textContent = `Parte ${curIdx + 1} de ${plan.frameCount}`;
+}
+$('prevBtn').onclick = () => { if (!plan) return; curIdx = (curIdx - 1 + plan.frameCount) % plan.frameCount; showPreview(); };
+$('nextBtn').onclick = () => { if (!plan) return; curIdx = (curIdx + 1) % plan.frameCount; showPreview(); };
+
+function baseName() { return (curFile ? curFile.name.replace(/\.[^.]*$/, '') : 'archivo') + '_colorbits'; }
+function canvasToBytes(cv) { return new Promise(res => cv.toBlob(b => b.arrayBuffer().then(a => res(new Uint8Array(a))), 'image/png')); }
+function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+const pad = (n, w) => String(n).padStart(w, '0');
+
+$('dlOne').onclick = async () => {
+  const cv = CB.renderToCanvas(plan, curIdx, document.createElement('canvas'), cellPxUsed);
+  const w = String(plan.frameCount).length;
+  download(new Blob([await canvasToBytes(cv)], { type: 'image/png' }), `${baseName()}_${pad(curIdx + 1, w)}de${plan.frameCount}.png`);
+};
+$('dlZip').onclick = async () => {
+  $('dlZip').disabled = true; $('prog').hidden = false; $('prog').max = plan.frameCount;
+  try {
+    const files = [], cv = document.createElement('canvas'), w = String(plan.frameCount).length;
+    for (let i = 0; i < plan.frameCount; i++) {
+      CB.renderToCanvas(plan, i, cv, cellPxUsed);
+      files.push({ name: `${baseName()}_${pad(i + 1, w)}de${plan.frameCount}.png`, data: await canvasToBytes(cv) });
+      $('prog').value = i + 1;
+    }
+    download(CB.zipStore(files), baseName() + '.zip');
+  } finally { $('dlZip').disabled = false; $('prog').hidden = true; }
+};
+
+/* ---- Presentación a pantalla completa ---- */
+let showTimer = null, showPaused = false, showIdx = 0;
+function drawShow() {
+  const cv = $('showCanvas'), dpr = window.devicePixelRatio || 1;
+  CB.renderToCanvas(plan, showIdx, cv, cellPxUsed);
+  cv.style.width = (cv.width / dpr) + 'px'; cv.style.height = (cv.height / dpr) + 'px';
+  $('showLbl').textContent = `${showIdx + 1}/${plan.frameCount}${showPaused ? ' ⏸' : ''}`;
+}
+function tick() { showIdx = (showIdx + 1) % plan.frameCount; drawShow(); }
+function startShow() {
+  showIdx = curIdx; showPaused = false;
+  $('show').style.display = 'flex'; $('showLbl').style.display = 'block';
+  document.documentElement.requestFullscreen?.().catch(() => {});
+  drawShow();
+  if (plan.frameCount > 1) showTimer = setInterval(tick, Math.max(150, +$('speed').value || 900));
+}
+function stopShow() {
+  clearInterval(showTimer); showTimer = null;
+  $('show').style.display = 'none'; $('showLbl').style.display = 'none';
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+$('present').onclick = startShow;
+$('show').onclick = () => { showPaused = !showPaused; if (showPaused) { clearInterval(showTimer); showTimer = null; } else if (plan.frameCount > 1) showTimer = setInterval(tick, Math.max(150, +$('speed').value || 900)); drawShow(); };
+document.addEventListener('keydown', e => {
+  if ($('show').style.display !== 'flex') return;
+  if (e.key === 'Escape') stopShow();
+  else if (e.key === ' ') { e.preventDefault(); $('show').onclick(); }
+  else if (e.key === 'ArrowRight') { showIdx = (showIdx + 1) % plan.frameCount; drawShow(); }
+  else if (e.key === 'ArrowLeft') { showIdx = (showIdx - 1 + plan.frameCount) % plan.frameCount; drawShow(); }
+});
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && $('show').style.display === 'flex') stopShow(); });
+
+/* ---- Autoprueba (genera muestras para las pruebas de la app): index.html#selftest ---- */
+if (location.hash === '#selftest') (async () => {
+  const out = [];
+  const rnd = (n, seed) => { const u = new Uint8Array(n); let s = seed >>> 0; for (let i = 0; i < n; i++) { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; u[i] = s >>> 24; } return u; };
+  const text = n => new TextEncoder().encode(Array.from({ length: n }, (_, i) => `fila ${i};valor ${(i * 37) % 1000};ñandú\n`).join(''));
+  const cases = [
+    { id: 'a_bpc3_multi', name: 'informe ventas.xlsx', data: rnd(6000, 1), C: 101, R: 75, bpc: 3, ecc: 30, cell: 6 },
+    { id: 'b_bpc6_gzip', name: 'datos.csv', data: text(1500), C: 151, R: 151, bpc: 6, ecc: 20, cell: 3 },
+    { id: 'c_bpc8', name: 'foto.png', data: rnd(9000, 7), C: 201, R: 161, bpc: 8, ecc: 10, cell: 2 },
+    { id: 'd_bpc1', name: 'nota.docx', data: rnd(300, 3), C: 51, R: 51, bpc: 1, ecc: 40, cell: 5 },
+    { id: 'e_bpc2', name: 'slides.pptx', data: rnd(700, 4), C: 71, R: 61, bpc: 2, ecc: 30, cell: 5 },
+    { id: 'f_bpc4', name: 'manual.pdf', data: rnd(1500, 5), C: 81, R: 81, bpc: 4, ecc: 30, cell: 5 },
+  ];
+  for (const c of cases) {
+    const { container } = await CB.buildContainer(c.data, c.name, 'prueba123', 2000);
+    const p = CB.makePlan(container, c.C, c.R, c.bpc, c.ecc);
+    const frames = [];
+    for (let i = 0; i < p.frameCount; i++) frames.push(CB.renderToCanvas(p, i, document.createElement('canvas'), c.cell).toDataURL('image/png'));
+    let bin = ''; c.data.forEach(b => bin += String.fromCharCode(b));
+    out.push({ id: c.id, name: c.name, password: 'prueba123', original: btoa(bin), frames });
+  }
+  const pre = document.createElement('pre'); pre.id = 'selftest'; pre.textContent = 'ok ' + out.length; document.body.appendChild(pre);
+  if (location.protocol.startsWith('http')) await fetch('/result', { method: 'POST', body: JSON.stringify(out) });
+})().catch(e => fetch('/result', { method: 'POST', body: JSON.stringify({ error: String(e && e.stack || e) }) }));
+</script>
+</body>
+</html>
