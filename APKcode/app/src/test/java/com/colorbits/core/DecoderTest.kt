@@ -7,7 +7,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.util.Random
-import javax.imageio.ImageIO
 import kotlin.math.floor
 import kotlin.math.pow
 
@@ -16,10 +15,15 @@ class DecoderTest {
     private val fixtures: File = File(javaClass.classLoader!!.getResource("fixtures")!!.toURI())
 
     private fun load(f: File): RgbImage {
-        val bi = ImageIO.read(f)
-        val px = IntArray(bi.width * bi.height)
-        bi.getRGB(0, 0, bi.width, bi.height, px, 0, bi.width)
-        return RgbImage(bi.width, bi.height, px)
+        // javax.imageio no está en android.jar: se usa por reflexión (existe en el JDK de las pruebas)
+        val bi = Class.forName("javax.imageio.ImageIO").getMethod("read", File::class.java).invoke(null, f)!!
+        val w = bi.javaClass.getMethod("getWidth").invoke(bi) as Int
+        val h = bi.javaClass.getMethod("getHeight").invoke(bi) as Int
+        val px = IntArray(w * h)
+        bi.javaClass.getMethod("getRGB", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType, IntArray::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            .invoke(bi, 0, 0, w, h, px, 0, w)
+        return RgbImage(w, h, px)
     }
 
     private fun frames(case: String) = File(fixtures, case).listFiles()!!.filter { it.name.endsWith(".png") }.sortedBy { it.name }
