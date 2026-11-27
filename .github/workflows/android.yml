@@ -1,0 +1,72 @@
+name: Compilar APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: APKcode
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      # Conserva la llave temporal entre compilaciones (las actualizaciones se instalan sin desinstalar)
+      - name: Caché de llave temporal
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: colorbits-debug-keystore-v1
+
+      - name: Llave de firma (opcional)
+        env:
+          KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/colorbits.p12"
+            echo "SIGNING_KEYSTORE=$RUNNER_TEMP/colorbits.p12" >> "$GITHUB_ENV"
+            echo "Firmando con tu llave"
+          else
+            echo "Sin llave propia: se firma con una llave temporal"
+          fi
+
+      - name: Pruebas del decodificador
+        run: gradle testDebugUnitTest --no-daemon
+
+      - name: Compilar APK
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: gradle assembleRelease --no-daemon
+
+      - name: Renombrar APK
+        run: cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/ColorBits-1.0.${{ github.run_number }}.apk"
+
+      - name: Subir como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: ColorBits-apk
+          path: ColorBits-*.apk
+
+      - name: Publicar en Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: ColorBits 1.0.${{ github.run_number }}
+          files: ColorBits-*.apk
