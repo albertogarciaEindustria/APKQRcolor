@@ -375,7 +375,10 @@ class Decoder {
                 val s = sample(hg, cell % c, y, rad)
                 val si = band * 2 + half
                 val col = k % pn
-                sums[si][col * 3] += s[0]; sums[si][col * 3 + 1] += s[1]; sums[si][col * 3 + 2] += s[2]
+                val acc: DoubleArray = sums[si]
+                acc[col * 3] = acc[col * 3] + s[0].toDouble()
+                acc[col * 3 + 1] = acc[col * 3 + 1] + s[1].toDouble()
+                acc[col * 3 + 2] = acc[col * 3 + 2] + s[2].toDouble()
                 cnts[si][col]++
             }
         }
