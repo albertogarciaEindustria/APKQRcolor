@@ -373,23 +373,23 @@ class Decoder {
                 val half = if (y < r / 2) 0 else 1
                 if (band == 0) { if (half == 0) { yTopSum += y + 0.5; yTopN++ } else { yBotSum += y + 0.5; yBotN++ } }
                 val s = sample(hg, cell % c, y, rad)
-                val set = band * 2 + half
+                val si = band * 2 + half
                 val col = k % pn
-                sums[set][col * 3] += s[0]; sums[set][col * 3 + 1] += s[1]; sums[set][col * 3 + 2] += s[2]
-                cnts[set][col]++
+                sums[si][col * 3] += s[0]; sums[si][col * 3 + 1] += s[1]; sums[si][col * 3 + 2] += s[2]
+                cnts[si][col]++
             }
         }
         val cent = Array(4) { DoubleArray(pn * 3) }
-        for (col in 0 until pn) for (set in 0 until 4) {
-            val band = set / 2
-            var n = cnts[set][col].toDouble()
-            var r0 = sums[set][col * 3]; var g0 = sums[set][col * 3 + 1]; var b0 = sums[set][col * 3 + 2]
+        for (col in 0 until pn) for (si in 0 until 4) {
+            val band = si / 2
+            var n = cnts[si][col].toDouble()
+            var r0 = sums[si][col * 3]; var g0 = sums[si][col * 3 + 1]; var b0 = sums[si][col * 3 + 2]
             if (n == 0.0) { // usar la otra mitad de la misma franja
-                val o = band * 2 + (1 - set % 2)
+                val o = band * 2 + (1 - si % 2)
                 n = cnts[o][col].toDouble(); r0 = sums[o][col * 3]; g0 = sums[o][col * 3 + 1]; b0 = sums[o][col * 3 + 2]
             }
             if (n == 0.0) { n = 1.0; r0 = pal[col][0].toDouble(); g0 = pal[col][1].toDouble(); b0 = pal[col][2].toDouble() }
-            cent[set][col * 3] = r0 / n; cent[set][col * 3 + 1] = g0 / n; cent[set][col * 3 + 2] = b0 / n
+            cent[si][col * 3] = r0 / n; cent[si][col * 3 + 1] = g0 / n; cent[si][col * 3 + 2] = b0 / n
         }
         val yTop = if (yTopN > 0) yTopSum / yTopN else r / 4.0
         val yBot = if (yBotN > 0) yBotSum / yBotN else 3 * r / 4.0
